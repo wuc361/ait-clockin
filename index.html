@@ -16,10 +16,10 @@
 <button class="btn" style="background:#64748b;font-size:14px;padding:10px" id="resetBtn">解除此平板綁定</button></section>
 <p class="admin">打卡時間由伺服器記錄，採台北時區。管理員設定請開啟 <a href="./admin.html">管理後台</a>。</p>
 </main><script>
-const API=window.CLOCKIN_API||"https://ait-clockin-kiosk.REPLACE_WITH_WORKERS_SUBDOMAIN.workers.dev";
+const API=window.CLOCKIN_API||"https://ait-clockin-kiosk.k-k-nunu.workers.dev";
 const $=id=>document.getElementById(id);let kioskToken="",challenge="",challengeUntil=0,refreshTimer=null;
 const request=async(path,opts={})=>{const headers={"Content-Type":"application/json",...(kioskToken?{"Authorization":"Bearer "+kioskToken}:{})};const r=await fetch(API+path,{...opts,headers:{...headers,...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||"連線失敗");return d;};
-function status(id,msg,type=""){$(id).textContent=msg;$ (id).className="status "+type;}
+function status(id,msg,type=""){$(id).textContent=msg;$(id).className="status "+type;}
 async function newChallenge(){try{const d=await request("/api/kiosk/challenge");challenge=d.challenge;challengeUntil=Date.now()+d.expiresIn*1000;$("challengeState").textContent="安全驗證正常｜約 "+d.expiresIn+" 秒自動更新";}catch(e){$("challengeState").textContent=e.message;}}
 async function boot(){kioskToken=localStorage.getItem("aitKioskToken")||"";if(!kioskToken)return;try{const d=await request("/api/kiosk/info");$("activation").classList.add("hidden");$("kiosk").classList.remove("hidden");$("siteName").textContent=d.siteName+"｜"+d.kioskId;await newChallenge();if(refreshTimer)clearInterval(refreshTimer);refreshTimer=setInterval(()=>{if(Date.now()>challengeUntil-10_000)newChallenge();},5000);}catch(e){localStorage.removeItem("aitKioskToken");kioskToken="";}}
 $("activateBtn").onclick=async()=>{try{const d=await request("/api/kiosk/activate",{method:"POST",body:JSON.stringify({kioskId:$("kioskId").value.trim(),activationCode:$("activationCode").value.trim()})});localStorage.setItem("aitKioskToken",d.kioskToken);status("activationStatus","啟用成功，正在載入…","ok");await boot();}catch(e){status("activationStatus",e.message,"bad");}};
