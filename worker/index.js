@@ -70,12 +70,23 @@ export default {
       const b=await body(req), employeeId=String(b.employeeId||""), pin=String(b.pin||""), kind=b.kind, token=b.challenge;
       if(!employeeId||!/^\d{4,8}$/.test(pin)||!["in","out"].includes(kind))return json({error:"請檢查員工編號、4–8 位 PIN 與打卡類型"},400);
       if(!await verifyChallenge(env,token,kiosk))return json({error:"驗證碼已過期，請重新操作"},403);
+      const nowSec=Math.floor(Date.now()/1000);
+      const failures=await env.DB.prepare("SELECT COUNT(*) AS n FROM pin_failures WHERE kiosk_id=? AND employee_id=? AND attempted_at>?").bind(kiosk.id,employeeId,nowSec-900).first();
+      if((failures?.n||0)>=5)return json({error:"PIN 錯誤次數過多，請 15 分鐘後再試或聯絡主管"},429);
       const emp=await env.DB.prepare("SELECT id,display_name,pin_salt,pin_hash FROM employees WHERE id=? AND active=1").bind(employeeId).first();
-      if(!emp||await pinHash(pin,emp.pin_salt)!==emp.pin_hash)return json({error:"員工編號或 PIN 不正確"},403);
+      if(!emp||await pinHash(pin,emp.pin_salt)!==emp.pin_hash){
+        await env.DB.prepare("INSERT INTO pin_failures(kiosk_id,employee_id,attempted_at) VALUES(?,?,?)").bind(kiosk.id,employeeId,nowSec).run();
+        return json({error:"員工編號或 PIN 不正確"},403);
+      }
+      await env.DB.prepare("DELETE FROM pin_failures WHERE kiosk_id=? AND employee_id=?").bind(kiosk.id,employeeId).run();
       const date=dateTaipei(), existing=await env.DB.prepare("SELECT kind FROM attendance WHERE employee_id=? AND work_date=?").bind(employeeId,date).all();
       const rows=existing.results||[];
       if(rows.some(x=>x.kind===kind))return json({error:kind==="in"?"今日已完成上班打卡":"今日已完成下班打卡"},409);
       if(kind==="out"&&!rows.some(x=>x.kind==="in"))return json({error:"尚未有上班紀錄，請先完成上班打卡"},409);
+      let challengeData;
+      try{const payload=token.split(".")[0];challengeData=JSON.parse(atob(payload.replace(/-/g,"+").replace(/_/g,"/")));}catch{return json({error:"安全驗證資料無效"},403);}
+      try{await env.DB.prepare("INSERT INTO used_challenges(nonce,employee_id,kind,used_at) VALUES(?,?,?,?)").bind(challengeData.nonce,employeeId,kind,nowSec).run();}
+      catch{return json({error:"此驗證碼已使用，請重新操作"},409);}
       const id=crypto.randomUUID(), now=new Date().toISOString();
       await env.DB.prepare("INSERT INTO attendance(id,employee_id,employee_name,site_id,site_name,kind,work_date,occurred_at,kiosk_id) VALUES(?,?,?,?,?,?,?,?,?)")
        .bind(id,emp.id,emp.display_name,kiosk.site_id,kiosk.site_name,kind,date,now,kiosk.id).run();
