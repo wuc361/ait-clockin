@@ -1,0 +1,8 @@
+name = "ait-clockin-kiosk"
+main = "worker/index.js"
+compatibility_date = "2026-12-22"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ait-clockin"
+database_id = "a0ead2e5-462e-44e2-bc44-af92d6725512"
