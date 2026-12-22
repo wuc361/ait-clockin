@@ -1,166 +1,30 @@
-<!DOCTYPE html>
-<html lang="zh-TW">
-<head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AIT Clockin｜差勤打卡</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#082b4c"><title>AIT Clockin｜LGF 出勤打卡</title>
 <style>
-*{box-sizing:border-box}body{font-family:Arial,sans-serif;background:#f0f2f5;margin:0;padding:18px;color:#18324b}.container{max-width:460px;margin:auto;background:#fff;padding:22px;border-radius:14px;box-shadow:0 4px 16px #0001}h2{text-align:center;margin-top:0}.info{background:#f6f8fa;padding:10px;border-radius:7px;margin:10px 0;font-size:14px;overflow-wrap:anywhere}.field{width:100%;padding:12px;border:1px solid #ccd5df;border-radius:7px;margin:6px 0 10px;font-size:16px}.btn{width:100%;padding:12px;background:#003366;color:#fff;border:0;border-radius:7px;font-weight:bold;margin:6px 0;cursor:pointer}.btn.secondary{background:#64748b}.btn:disabled{opacity:.5}.status{padding:11px;border-radius:8px;background:#edf0f2;margin:12px 0;text-align:center}.success{background:#d4edda;color:#155724}.error{background:#f8d7da;color:#721c24}.qr-wrapper{position:relative;width:220px;height:220px;margin:18px auto;padding:8px;border:2px solid #003366}.watermark{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) rotate(-25deg);color:#c33a;font-weight:bold;pointer-events:none}small{color:#5c6773}
-</style>
-</head>
-<body><main class="container">
-<h2>AIT Clockin 差勤打卡</h2>
-<section id="authPanel">
-<p>請選擇登入模式。</p>
-<div style="display:flex;gap:8px;margin:10px 0">
- <button class="btn" id="testModeBtn" type="button" style="flex:1">測試模式</button>
- <button class="btn secondary" id="liveModeBtn" type="button" style="flex:1">正式簡訊</button>
-</div>
-<div class="info" id="modeHelp">正式模式：向手機發送真實簡訊，需符合 Firebase Phone Auth 的計費與地區設定。</div>
-<input class="field" id="phone" type="tel" placeholder="手機號碼，例如 +886912345678" autocomplete="tel">
-<div id="recaptcha-container"></div>
-<button class="btn" id="sendCode">傳送簡訊驗證碼</button>
-<input class="field" id="smsCode" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="收到簡訊後，輸入 6 位數驗證碼" maxlength="6">
-<button class="btn" id="verifyCode">驗證並登入</button>
-<div class="info" id="authMessage">尚未登入</div>
-</section>
-<section id="clockPanel" hidden>
-<div class="info">登入帳號：<span id="signedEmail"></span></div>
-<div class="info">網路 IP：<span id="wifiIp">偵測中…</span></div>
-<div class="info">GPS：<span id="gpsStatus">尚未讀取</span></div>
-<div class="qr-wrapper"><div id="qrcode"></div><div class="watermark" id="watermarkText">AIT</div></div>
-<small>QR Code 目前由頁面產生，尚未由伺服器驗證。</small>
-<div class="status" id="statusBadge">請先驗證位置</div>
-<button class="btn" id="checkIn">上班打卡</button>
-<button class="btn" id="checkOut">下班打卡</button>
-<button class="btn secondary" id="signOut">登出</button>
-<div class="info" id="todayRecord">今日紀錄讀取中…</div>
-</section>
-</main>
-<script type="module">
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, RecaptchaVerifier, signInWithPhoneNumber, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-
-const firebaseConfig = {
- apiKey:"AIzaSyAHUzmtQblpCAYNGLsG-2-WOslI2qOkRqs",
- authDomain:"ait-clockin.firebaseapp.com",
- projectId:"ait-clockin",
- storageBucket:"ait-clockin.firebasestorage.app",
- messagingSenderId:"486608755618",
- appId:"1:486608755618:web:a8f2c39bb508eed277b0fb",
- measurementId:"G-HTNGTGMPS2"
-};
-const app=initializeApp(firebaseConfig), auth=getAuth(app), db=getFirestore(app);
-const $=id=>document.getElementById(id);
-const targets=[{name:"AIT 台北辦事處",lat:25.02613,lng:121.57915,radius:200},{name:"AIT 高雄分處",lat:22.61053,lng:120.30601,radius:150}];
-let currentUser=null, locationFix=null, qr, recaptchaVerifier=null, confirmationResult=null, authMode="test";
-const dateKey=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
-const localStamp=()=>new Intl.DateTimeFormat("zh-TW",{timeZone:"Asia/Taipei",dateStyle:"short",timeStyle:"medium"}).format(new Date());
-function showStatus(msg,type=""){ $("statusBadge").textContent=msg; $("statusBadge").className="status "+type; }
-function recordRef(){return doc(db,"attendance",currentUser.uid+"_"+dateKey());}
-async function refreshRecord(){
- if(!currentUser)return;
- const snap=await getDoc(recordRef());
- if(!snap.exists()){$("todayRecord").textContent="今日尚無打卡紀錄";return;}
- const d=snap.data();
- $("todayRecord").textContent="今日紀錄｜上班："+(d.checkIn?.displayTime||"尚未打卡")+"｜下班："+(d.checkOut?.displayTime||"尚未打卡");
-}
-function distanceMeters(a,b){const R=6371000,rad=x=>x*Math.PI/180,dLat=rad(b.lat-a.lat),dLng=rad(b.lng-a.lng);const q=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLng/2)**2;return 2*R*Math.atan2(Math.sqrt(q),Math.sqrt(1-q));}
-function getPosition(){return new Promise((resolve,reject)=>{if(!navigator.geolocation)return reject(Error("瀏覽器不支援定位"));navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:true,timeout:12000,maximumAge:0});});}
-async function verifyAndSave(kind){
- if(!currentUser)return showStatus("請先登入","error");
- try{
-  showStatus("正在取得 GPS…");
-  const pos=await getPosition(),coords={lat:pos.coords.latitude,lng:pos.coords.longitude,accuracy:pos.coords.accuracy};
-  $("gpsStatus").textContent=coords.lat.toFixed(5)+", "+coords.lng.toFixed(5)+"（精度約 "+Math.round(coords.accuracy)+"m）";
-  const match=targets.map(t=>({...t,distance:distanceMeters(coords,t)})).find(t=>t.distance<=t.radius);
-  if(!match){locationFix=null;showStatus("定位不在 AIT 核准範圍內，未儲存","error");return;}
-  locationFix={...coords,site:match.name,distanceMeters:Math.round(match.distance)};
-  const ref=recordRef(),snap=await getDoc(ref),old=snap.exists()?snap.data():{};
-  const field=kind==="in"?"checkIn":"checkOut";
-  if(old[field]){showStatus((kind==="in"?"上班":"下班")+"打卡已存在，避免重複寫入","error");return;}
-  if(kind==="out"&&!old.checkIn){showStatus("尚無上班紀錄，請先完成上班打卡","error");return;}
-  const entry={displayTime:localStamp(),timestamp:serverTimestamp(),gps:locationFix};
-  await setDoc(ref,{uid:currentUser.uid,email:currentUser.email,date:dateKey(),[field]:entry,updatedAt:serverTimestamp()},{merge:true});
-  showStatus((kind==="in"?"上班":"下班")+"打卡已儲存｜"+match.name,"success");
-  await refreshRecord();
- }catch(e){showStatus("打卡失敗："+(e.message||"定位或資料庫錯誤"),"error");}
-}
-function getRecaptcha(){
- if(!recaptchaVerifier){
-  recaptchaVerifier=new RecaptchaVerifier(auth,"recaptcha-container",{
-   size:"normal",
-   callback:()=>{$("authMessage").textContent="人機驗證完成，可以傳送簡訊驗證碼。";},
-   "expired-callback":()=>{$("authMessage").textContent="人機驗證已過期，請重新勾選。";}
-  });
- }
- return recaptchaVerifier;
-}
-async function initializeRecaptcha(){
- $("authMessage").textContent="正在載入 Google 人機驗證…";
- $("sendCode").disabled=true;
- try{
-  await getRecaptcha().render();
-  $("authMessage").textContent="請先勾選「我不是機器人」，再傳送簡訊驗證碼。";
- }catch(e){
-  $("authMessage").textContent="人機驗證載入失敗："+(e.code||e.message||e);
-  if(recaptchaVerifier){recaptchaVerifier.clear();recaptchaVerifier=null;}
- }finally{
-  $("sendCode").disabled=false;
- }
-}
-initializeRecaptcha();
-function setAuthMode(mode){
- authMode=mode;
- $("testModeBtn").className=mode==="test"?"btn":"btn secondary";
- $("liveModeBtn").className=mode==="live"?"btn":"btn secondary";
- $("modeHelp").textContent=mode==="test"
-  ?"測試模式：請先在 Firebase Console → Authentication → Sign-in method → Phone → Phone numbers for testing，設定測試電話與固定驗證碼。此模式不會向該測試號碼發送真實簡訊。"
-  :"正式模式：向手機發送真實簡訊，需符合 Firebase Phone Auth 的計費、SMS 地區政策及專案設定。";
- $("authMessage").textContent=mode==="test"?"目前為測試模式，請使用 Firebase Console 已設定的測試電話號碼與固定驗證碼。":"目前為正式簡訊模式。";
-}
-$("testModeBtn").addEventListener("click",()=>setAuthMode("test"));
-$("liveModeBtn").addEventListener("click",()=>setAuthMode("live"));
-setAuthMode("test");
-$("sendCode").addEventListener("click",async()=>{
- const phone=$("phone").value.trim().replace(/[\s()-]/g,"");
- if(!/^\+[1-9]\d{7,14}$/.test(phone)){
-  $("authMessage").textContent="請輸入含國碼的手機號碼，例如 +886912345678";
-  return;
- }
- $("sendCode").disabled=true;
- try{
-  const verifier=getRecaptcha();
-  await verifier.render();
-  confirmationResult=await signInWithPhoneNumber(auth,phone,verifier);
-  $("smsCode").focus();
-  $("authMessage").textContent=authMode==="test"
-   ?"測試驗證流程已啟動。請輸入 Firebase Console 為此測試電話設定的固定驗證碼（不會收到簡訊）。"
-   :"驗證碼已寄出，請在下方輸入收到的 6 位數簡訊驗證碼。";
- }catch(e){
-  $("authMessage").textContent="簡訊寄送失敗："+(e.code||e.message||e);
-  if(recaptchaVerifier){recaptchaVerifier.clear();recaptchaVerifier=null;}
- }finally{$("sendCode").disabled=false;}
-});
-$("verifyCode").addEventListener("click",async()=>{
- const code=$("smsCode").value.trim();
- if(!confirmationResult){$("authMessage").textContent="請先取得簡訊驗證碼。";return;}
- if(!/^\d{6}$/.test(code)){$("authMessage").textContent="請輸入 6 位數驗證碼。";return;}
- try{
-  await confirmationResult.confirm(code);
-  $("authMessage").textContent="手機驗證成功，登入中…";
- }catch(e){$("authMessage").textContent="驗證失敗："+(e.message||e.code);}
-});
-onAuthStateChanged(auth,async user=>{
- currentUser=user;$("authPanel").hidden=!!user;$("clockPanel").hidden=!user;
- if(user){$("signedEmail").textContent=user.phoneNumber||"已驗證手機";try{await refreshRecord();}catch(e){$("todayRecord").textContent="紀錄讀取失敗："+e.message;}}
-});
-$("checkIn").addEventListener("click",()=>verifyAndSave("in"));
-$("checkOut").addEventListener("click",()=>verifyAndSave("out"));
-$("signOut").addEventListener("click",()=>signOut(auth));
-fetch("https://api.ipify.org?format=json").then(r=>r.json()).then(d=>$("wifiIp").textContent=d.ip).catch(()=>$("wifiIp").textContent="無法取得");
-if(window.QRCode){qr=new QRCode($("qrcode"),{text:"AIT Clockin QR 尚未經伺服器驗證",width:200,height:200});}
-setInterval(()=>{const stamp=new Date().toLocaleTimeString("zh-TW",{hour12:false});$("watermarkText").textContent=stamp;},10000);
-</script>
-</body></html>
+:root{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#17324d;background:#eef3f8}*{box-sizing:border-box}body{margin:0;min-height:100vh;padding:18px}.app{max-width:560px;margin:auto}.brand{text-align:center;margin:14px 0 22px}.brand h1{font-size:27px;margin:0;color:#082b4c}.brand p{color:#60758a;margin:5px}.panel{background:white;border-radius:20px;padding:22px;box-shadow:0 8px 28px #102f4b12;margin:14px 0}.site{background:#eaf3fb;padding:13px;border-radius:12px;text-align:center;font-weight:700}.clock{text-align:center;font-size:14px;color:#63788b;margin:12px}.field{width:100%;font-size:20px;padding:15px;border:1px solid #cbd7e2;border-radius:12px;margin:8px 0;background:#fff}.btn{width:100%;border:0;border-radius:12px;padding:16px;font-size:18px;font-weight:700;background:#0b4775;color:white;margin:7px 0}.btn.out{background:#16765c}.btn:disabled{opacity:.5}.status{padding:13px;border-radius:12px;background:#f1f5f9;text-align:center;margin:12px 0;min-height:48px}.ok{background:#e4f6eb;color:#14643d}.bad{background:#fff0ee;color:#a52d22}.muted{font-size:12px;color:#718398;text-align:center}.hidden{display:none!important}.row{display:flex;gap:10px}.row>*{flex:1}.notice{background:#fff8e7;color:#805d16;padding:12px;border-radius:12px;font-size:13px}.admin{font-size:13px;color:#64748b;text-align:center}
+</style></head><body><main class="app">
+<header class="brand"><h1>AIT Clockin</h1><p>Local Guard Force｜共用平板出勤打卡</p></header>
+<section class="panel" id="activation"><h3>平板首次啟用</h3><p class="muted">請向管理員取得此平板專屬代碼及一次性啟用碼。</p>
+<input class="field" id="kioskId" placeholder="平板代碼，例如 TPE-GATE-01" autocomplete="off"><input class="field" id="activationCode" type="password" placeholder="一次性啟用碼" autocomplete="off">
+<button class="btn" id="activateBtn">啟用這台平板</button><div class="status" id="activationStatus">尚未啟用</div></section>
+<section class="panel hidden" id="kiosk"><div class="site" id="siteName">讀取地點中…</div><div class="clock" id="clock">--:--:--</div>
+<div class="notice">請確認平板放置於正確的警衛室。此平板已綁定指定地點，員工無法自行切換地點。</div>
+<h3>員工打卡</h3><input class="field" id="employeeId" inputmode="numeric" autocomplete="off" placeholder="員工編號">
+<input class="field" id="pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="個人 PIN（4–8 位數）">
+<div class="row"><button class="btn" id="checkIn">上班打卡</button><button class="btn out" id="checkOut">下班打卡</button></div>
+<div class="status" id="result">請輸入員工編號及 PIN</div><div class="muted" id="challengeState">安全驗證初始化中…</div>
+<button class="btn" style="background:#64748b;font-size:14px;padding:10px" id="resetBtn">解除此平板綁定</button></section>
+<p class="admin">打卡時間由伺服器記錄，採台北時區。管理員設定請開啟 <a href="./admin.html">管理後台</a>。</p>
+</main><script>
+const API=window.CLOCKIN_API||"https://ait-clockin-kiosk.REPLACE_WITH_WORKERS_SUBDOMAIN.workers.dev";
+const $=id=>document.getElementById(id);let kioskToken="",challenge="",challengeUntil=0,refreshTimer=null;
+const request=async(path,opts={})=>{const headers={"Content-Type":"application/json",...(kioskToken?{"Authorization":"Bearer "+kioskToken}:{})};const r=await fetch(API+path,{...opts,headers:{...headers,...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Error(d.error||"連線失敗");return d;};
+function status(id,msg,type=""){$(id).textContent=msg;$ (id).className="status "+type;}
+async function newChallenge(){try{const d=await request("/api/kiosk/challenge");challenge=d.challenge;challengeUntil=Date.now()+d.expiresIn*1000;$("challengeState").textContent="安全驗證正常｜約 "+d.expiresIn+" 秒自動更新";}catch(e){$("challengeState").textContent=e.message;}}
+async function boot(){kioskToken=localStorage.getItem("aitKioskToken")||"";if(!kioskToken)return;try{const d=await request("/api/kiosk/info");$("activation").classList.add("hidden");$("kiosk").classList.remove("hidden");$("siteName").textContent=d.siteName+"｜"+d.kioskId;await newChallenge();if(refreshTimer)clearInterval(refreshTimer);refreshTimer=setInterval(()=>{if(Date.now()>challengeUntil-10_000)newChallenge();},5000);}catch(e){localStorage.removeItem("aitKioskToken");kioskToken="";}}
+$("activateBtn").onclick=async()=>{try{const d=await request("/api/kiosk/activate",{method:"POST",body:JSON.stringify({kioskId:$("kioskId").value.trim(),activationCode:$("activationCode").value.trim()})});localStorage.setItem("aitKioskToken",d.kioskToken);status("activationStatus","啟用成功，正在載入…","ok");await boot();}catch(e){status("activationStatus",e.message,"bad");}};
+async function clock(kind){const employeeId=$("employeeId").value.trim(),pin=$("pin").value.trim();if(!employeeId||!/^[0-9]{4,8}$/.test(pin)){status("result","請輸入員工編號及 4–8 位數 PIN","bad");return;}if(Date.now()>challengeUntil)await newChallenge();try{const d=await request("/api/kiosk/clock",{method:"POST",body:JSON.stringify({employeeId,pin,kind,challenge})});status("result",d.message+"｜"+d.employee+"｜"+d.site+"｜"+d.time,"ok");$("pin").value="";$("employeeId").value="";await newChallenge();}catch(e){status("result",e.message,"bad");if(/過期/.test(e.message))await newChallenge();}}
+$("checkIn").onclick=()=>clock("in");$("checkOut").onclick=()=>clock("out");
+$("resetBtn").onclick=()=>{if(confirm("確定解除這台平板的綁定？解除後需管理員重新啟用。")){localStorage.removeItem("aitKioskToken");location.reload();}};
+setInterval(()=>$("clock").textContent=new Date().toLocaleString("zh-TW",{timeZone:"Asia/Taipei",hour12:false}),1000);boot();
+</script></body></html>
