@@ -29,6 +29,7 @@ async function getKiosk(env,token){
 }
 async function admin(req,env){return !!env.ADMIN_KEY && auth(req)===env.ADMIN_KEY;}
 async function challenge(env,kiosk){
+  if(!env.CHALLENGE_SECRET)throw new Error("尚未設定 CHALLENGE_SECRET");
   const exp=Math.floor(Date.now()/1000)+40, nonce=crypto.randomUUID();
   const payload=b64(enc.encode(JSON.stringify({k:kiosk.id,s:kiosk.site_id,e:exp,n:nonce})));
   return payload+"."+await hmac(env.CHALLENGE_SECRET,payload);
@@ -85,7 +86,7 @@ export default {
       if(kind==="out"&&!rows.some(x=>x.kind==="in"))return json({error:"尚未有上班紀錄，請先完成上班打卡"},409);
       let challengeData;
       try{const payload=token.split(".")[0];challengeData=JSON.parse(atob(payload.replace(/-/g,"+").replace(/_/g,"/")));}catch{return json({error:"安全驗證資料無效"},403);}
-      try{await env.DB.prepare("INSERT INTO used_challenges(nonce,employee_id,kind,used_at) VALUES(?,?,?,?)").bind(challengeData.nonce,employeeId,kind,nowSec).run();}
+      try{await env.DB.prepare("INSERT INTO used_challenges(nonce,employee_id,kind,used_at) VALUES(?,?,?,?)").bind(challengeData.n,employeeId,kind,nowSec).run();}
       catch{return json({error:"此驗證碼已使用，請重新操作"},409);}
       const id=crypto.randomUUID(), now=new Date().toISOString();
       await env.DB.prepare("INSERT INTO attendance(id,employee_id,employee_name,site_id,site_name,kind,work_date,occurred_at,kiosk_id) VALUES(?,?,?,?,?,?,?,?,?)")
