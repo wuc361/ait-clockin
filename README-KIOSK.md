@@ -23,7 +23,7 @@ This branch changes the prototype from employee-phone SMS sign-in to a shared-ta
 3. Apply `worker/schema.sql` to the D1 database.
 4. Deploy `worker/index.js` as Worker `ait-clockin-kiosk`, with D1 binding `DB`.
 5. Set Worker secrets `ADMIN_KEY` and `CHALLENGE_SECRET` (use long random values; never commit them).
-6. Set the API URL in `index.html` to the deployed Worker URL.
+6. The kiosk page is configured to use `https://ait-clockin-kiosk.k-k-nunu.workers.dev`.
 7. Publish this branch to GitHub Pages only after the Worker is deployed and the initial site/employee/kiosk records are provisioned.
 
 ## First-time setup
