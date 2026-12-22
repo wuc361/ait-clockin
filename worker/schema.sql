@@ -40,3 +40,17 @@ CREATE TABLE IF NOT EXISTS attendance (
 
 CREATE INDEX IF NOT EXISTS attendance_date_idx ON attendance(work_date);
 CREATE INDEX IF NOT EXISTS attendance_employee_idx ON attendance(employee_id, work_date);
+
+CREATE TABLE IF NOT EXISTS pin_failures (
+  kiosk_id TEXT NOT NULL,
+  employee_id TEXT NOT NULL,
+  attempted_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pin_failures_lookup_idx ON pin_failures(kiosk_id, employee_id, attempted_at);
+CREATE TABLE IF NOT EXISTS used_challenges (
+  nonce TEXT NOT NULL,
+  employee_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  used_at INTEGER NOT NULL,
+  PRIMARY KEY(nonce, employee_id, kind)
+);
